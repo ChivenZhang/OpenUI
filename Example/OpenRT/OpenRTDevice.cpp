@@ -315,16 +315,27 @@ bool OpenRTDevice::update()
 			canvas->setTarget(source);
 			canvas->updateWidget(::clock() * 0.001f, UIRect{0, 0, (float)width, (float)height});
 		}
-		auto* target = source.Texture ? (rt_texture_t*)(uintptr_t)source.Texture : nullptr;
-		gl_draw_screen(width, height, {}, *target);
+		if (auto target = source.Texture ? (rt_texture_t*)(uintptr_t)source.Texture : nullptr)
+		{
+			GLuint name = target->default_view.native ? *static_cast<GLuint*>(target->default_view.native) : 0;
+			GLuint readFbo = 0;
+			glGenFramebuffers(1, &readFbo);
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+			glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, name, 0);
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+			glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+			glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			glDeleteFramebuffers(1, &readFbo);
+		}
+
 		SDL_GL_SwapWindow(m_Window);
 
 		if (source.Texture) render->delImage(source);
 	}
 	else
 	{
-		rt_texture_t empty;
-		gl_draw_screen(width, height, {}, empty);
+		glClearColor(0,0,0,0);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 		SDL_GL_SwapWindow(m_Window);
 	}
 
