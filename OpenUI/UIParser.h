@@ -15,36 +15,25 @@
 class OPENUI_API UIParser
 {
 public:
-	struct XMLStyle
+	struct attrib_t
 	{
 		UIString Name, Value;
 	};
-	struct XMLElement
+	struct style_t
 	{
-		UIString Name, Class, ID;
-		UIList<XMLStyle> Style;
-		// UIRaw<XMLElement> Parent;
-		UIList<UIRef<XMLElement>> Children;
-	};
-	struct CSSSelector
-	{
-		UIString Name, Class, ID;
-	};
-	struct CSSDeclare
-	{
+		// Pseudo-class states are appended to Name, e.g. "font-size:hover".
 		UIString Name, Value;
+		uint32_t Priority;
 	};
-	struct CSSElement
+	struct widget_t
 	{
-		CSSSelector Selector;
-		UIList<CSSDeclare> Declare;
+		UIString Type, Class, ID, Text;
+		UIList<style_t> Style;
+		UIList<attrib_t> Attrib;
+		UIList<widget_t> Children;
 	};
 
 public:
 	virtual ~UIParser() = default;
-	virtual UIRef<XMLElement> parse(UIString html, UIString css) const;
-
-protected:
-	virtual UIRef<XMLElement> parseLayout(UIString html) const;
-	virtual UIList<CSSSelector> parseStyle(UIString css) const;
+	virtual bool parse(UIString html, widget_t& result) const;
 };

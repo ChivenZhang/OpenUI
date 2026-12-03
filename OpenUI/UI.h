@@ -16,6 +16,7 @@
 #	define __FUNCTION__ __func__
 #	define OPENUI_CPLUSPLUS __cplusplus
 #endif
+
 #if 201703L < OPENUI_CPLUSPLUS
 #	define OPENUI_CPP_VERSION 20
 #elif 201402L < OPENUI_CPLUSPLUS
@@ -43,7 +44,7 @@
 #	endif
 #else
 #	if defined(_WIN32)
-#		define OPENUI_API 
+#		define OPENUI_API
 #		define OPENUI_C_API extern "C" 
 #	else
 #		define OPENUI_API 
@@ -99,6 +100,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <variant>
 
 // ============================================
 
@@ -208,6 +210,8 @@ using UIBinary = std::pair<T, U>;
 template <class ...TS>
 using UITuple = std::tuple<TS...>;
 using UIAny = std::any;
+template<class... T>
+using UIVar = std::variant<T...>;
 using UIError = std::exception;
 template <class T>
 using UILambda = std::function<T>;
@@ -298,6 +302,8 @@ inline UIRaw<U> UICast(UIRaw<T> const& target)
 	return const_cast<U*>(dynamic_cast<const U*>((const T*)target));
 }
 
+// ============================================
+
 inline constexpr uint32_t UIHash32(const char* const first, const size_t count) noexcept
 {
 	// These FNV-1a utility functions are extremely performance sensitive,
@@ -343,6 +349,12 @@ inline const uint32_t UIHash(UIStringView value) noexcept
 	return UIHash32(value.data(), value.size());
 }
 #endif
+
+template<class T, class U>
+bool UITypeC(T const& src, U& dst) { return false; }
+
+template<class T>
+bool UITypeC(T const& src, T& dst) { dst = src; return true;}
 
 // ============================================
 
@@ -553,248 +565,8 @@ const char* const UIInputName[]
 #undef XX
 };
 
-struct UIRect
-{
-	float X = 0, Y = 0, W = 0, H = 0;
-};
-using UIRectRaw = UIRaw<UIRect>;
+// ============================================
 
-inline bool operator ==(UIRect const& a, UIRect const& b)
-{
-	return a.X == b.X && a.Y == b.Y && a.W == b.W && a.H == b.H;
-}
-
-struct UIPoint
-{
-	float X = 0, Y = 0;
-};
-using UIPointRaw = UIRaw<UIPoint>;
-
-inline bool operator ==(UIPoint const& a, UIPoint const& b)
-{
-	return a.X == b.X && a.Y == b.Y;
-}
-
-struct UILine
-{
-	UIPoint P0, P1;
-};
-using UILineRaw = UIRaw<UILine>;
-
-inline bool operator ==(UILine const& a, UILine const& b)
-{
-	return a.P0 == b.P0 && a.P1 == b.P1;
-}
-
-struct UIColor
-{
-	float R = 0, G = 0, B = 0, A = 0;
-};
-using UIColorRaw = UIRaw<UIColor>;
-
-inline bool operator ==(UIColor const& a, UIColor const& b)
-{
-	return a.R == b.R && a.G == b.G && a.B == b.B && a.A == b.A;
-}
-
-struct UIPointUV
-{
-	float X = 0, Y = 0, U = 0, V = 0;
-};
-
-struct UIPointUV3
-{
-	UIPointUV P0, P1, P2;
-};
-
-class UIPainter;
-using UIPainterRaw = UIRaw<UIPainter>;
-struct UIPrimitive
-{
-	UIPainterRaw Painter;
-	UIListView<const UIPointUV3> Primitive;
-};
-
-struct UIPen
-{
-	using style_t = enum
-	{
-		NoPen = 0,
-		SolidLine,
-		DashLine,
-		DotLine,
-		DashDotLine,
-		DashDotDotLine,
-		CustomDashLine,
-	};
-	using cap_style_t = enum
-	{
-		FlatCap = 0,
-		SquareCap,
-		RoundCap,
-	};
-	using join_style_t = enum
-	{
-		MiterJoin = 0,
-		BevelJoin,
-		RoundJoin,
-	};
-	style_t Style = style_t::SolidLine;
-	cap_style_t CapStyle = cap_style_t::SquareCap;
-	join_style_t JoinStyle = join_style_t::BevelJoin;
-	UIColor Color = UIColor{ 0, 0, 0, 1 };
-	float Width = 2.0f, DashOffset = 0.0f, MiterLimit = 10.0f;
-	float DashPattern[12] = {};
-};
-static constexpr UIPen UINoPen
-{
-	.Style = UIPen::NoPen,
-};
-static constexpr UIPen UIBlackPen
-{
-	.Color { 0,0,0,1 },
-};
-static constexpr UIPen UIWhitePen
-{
-	.Color { 1,1,1,1 },
-};
-static constexpr UIPen UIRedPen
-{
-	.Color { 1,0,0,1 },
-};
-static constexpr UIPen UIGreenPen
-{
-	.Color { 0,1,0,1 },
-};
-static constexpr UIPen UIBluePen
-{
-	.Color { 0,0,1,1 },
-};
-static constexpr UIPen UIFramePen
-{
-	.Color { 108 / 255.0f, 110 / 255.0f, 111 / 255.0f, 1.0f },
-};
-
-struct UIBrush
-{
-	using style_t = enum
-	{
-		NoBrush = 0,
-		SolidPattern,
-		Dense1Pattern,
-		Dense2Pattern,
-		Dense3Pattern,
-		Dense4Pattern,
-		Dense5Pattern,
-		Dense6Pattern,
-		Dense7Pattern,
-		HorPattern,
-		VerPattern,
-		CrossPattern,
-		BDiagPattern,
-		FDiagPattern,
-		DiagCrossPattern,
-		LinearGradientPattern,
-		ConicalGradientPattern,
-		RadialGradientPattern,
-		TexturePattern,
-	};
-	style_t Style = style_t::SolidPattern;
-	UIColor Color = UIColor{ 1, 1, 1, 1 };
-};
-static constexpr UIBrush UINoBrush
-{
-	.Style = UIBrush::NoBrush,
-};
-static constexpr UIBrush UIBlackBrush
-{
-	.Color { 0,0,0,1 },
-};
-static constexpr UIBrush UIWhiteBrush
-{
-	.Color { 1,1,1,1 },
-};
-static constexpr UIBrush UIRedBrush
-{
-	.Color { 1,0,0,1 },
-};
-static constexpr UIBrush UIGreenBrush
-{
-	.Color { 0,1,0,1 },
-};
-static constexpr UIBrush UIBlueBrush
-{
-	.Color { 0,0,1,1 },
-};
-static constexpr UIBrush UIFrameBrush
-{
-	.Color { 238 / 255.0f, 238 / 255.0f, 242 / 255.0f, 1.0f },
-};
-
-#ifndef OPENUI_FONT_FAMILY
-#define OPENUI_FONT_FAMILY "Segoe UI"
-#endif
-
-struct UIFont
-{
-	using align_t = enum
-	{
-		AlignLeft = 0x0001,
-		AlignRight = 0x0002,
-		AlignCenter = 0x0004,
-		AlignJustify = 0x0008,
-		AlignTop = 0x0020,
-		AlignBottom = 0x0040,
-		AlignVCenter = 0x0080,
-		AlignBaseline = 0x0100,
-	};
-	using direction_t = enum
-	{
-		DirectionAutoLayout = 0,
-		DirectionLeftToRight = 1,
-		DirectionRightToLeft = 2,
-	};
-	using ellipsize_t = enum
-	{
-		EllipsizeNone = 0,
-		EllipsizeStart = 1,
-		EllipsizeMiddle = 2,
-		EllipsizeEnd = 3,
-	};
-	using style_t = enum
-	{
-		StyleNormal = 0,
-		StyleOblique = 1,
-		StyleItalic = 2,
-	};
-	using weight_t = enum
-	{
-		WeightThin = 100,
-		WeightExtraLight = 200,
-		WeightLight = 300,
-		WeightNormal = 400,
-		WeightMedium = 500,
-		WeightDemiBold = 600,
-		WeightBold = 700,
-		WeightExtraBold = 800,
-		WeightBlack = 900,
-	};
-	bool LineWrap = false;
-	UIString Family = OPENUI_FONT_FAMILY;
-	uint32_t Align = align_t::AlignLeft;
-	style_t Style = style_t::StyleNormal;
-	weight_t Weight = weight_t::WeightNormal;
-	ellipsize_t Ellipsize = ellipsize_t::EllipsizeEnd;
-	direction_t Direction = direction_t::DirectionAutoLayout;
-	float LineSpacing = 0;
-	uint32_t Size = 14, Spacing = 0;
-};
-using UIFontAlign = UIFont::align_t;
-using UIFontAligns = uint32_t;
-using UIFontDirection = UIFont::direction_t;
-using UIFontEllipsize = UIFont::ellipsize_t;
-using UIFontStyle = UIFont::style_t;
-using UIFontWeight = UIFont::weight_t;
 
 struct UIFloat2
 {
@@ -856,13 +628,321 @@ inline bool operator ==(UIFloat4x4 const& a, UIFloat4x4 const& b)
 	return a.X == b.X && a.Y == b.Y && a.Z == b.Z && a.W == b.W;
 }
 
+struct UIRect
+{
+	float X = 0, Y = 0, W = 0, H = 0;
+};
+using UIRectRaw = UIRaw<UIRect>;
+
+inline bool operator ==(UIRect const& a, UIRect const& b)
+{
+	return a.X == b.X && a.Y == b.Y && a.W == b.W && a.H == b.H;
+}
+
+struct UIPoint
+{
+	float X = 0, Y = 0;
+};
+using UIPointRaw = UIRaw<UIPoint>;
+
+inline bool operator ==(UIPoint const& a, UIPoint const& b)
+{
+	return a.X == b.X && a.Y == b.Y;
+}
+
+struct UILine
+{
+	UIPoint P0, P1;
+};
+using UILineRaw = UIRaw<UILine>;
+
+inline bool operator ==(UILine const& a, UILine const& b)
+{
+	return a.P0 == b.P0 && a.P1 == b.P1;
+}
+
+struct UIPointUV
+{
+	float X = 0, Y = 0, U = 0, V = 0;
+};
+
+struct UIColor
+{
+	float R = 0, G = 0, B = 0, A = 0;
+};
+using UIColorRaw = UIRaw<UIColor>;
+
+inline bool operator ==(UIColor const& a, UIColor const& b)
+{
+	return a.R == b.R && a.G == b.G && a.B == b.B && a.A == b.A;
+}
+
 struct UIImage
 {
 	uint32_t Width = 0, Height = 0, Stride = 0, Channel = 0;
-	union { void* Pixel; uint64_t /*For GPU Handle*/ Data = 0; };
-	enum { Byte = 0, Float, GPUByte, GPUFloat, } Type = Byte;
+	union { void* Pixels; uint64_t /*For GPU Handle*/ Texture = 0; };
+	enum { Byte = 0, Float, GPUByte, GPUFloat, } Format = Byte;
 };
 using UIImageRaw = UIRaw<UIImage>;
+
+class UIStyle;
+using UIStyleRaw = UIRaw<UIStyle>;
+class UIPainter;
+using UIPainterRaw = UIRaw<UIPainter>;
+struct UIPrimitive
+{
+	UIRect Clip;
+	UIImage Image;
+	UIStyleRaw Style;
+	UIList<UIPointUV> Points;
+};
+struct UIGeometry
+{
+	UIRect Client;
+	UIList<UIPrimitive> Primitives;
+};
+
+struct UIPen
+{
+	enum style_t
+	{
+		NoPen = 0,
+		SolidLine,
+		DashLine,
+		DotLine,
+		DashDotLine,
+		DashDotDotLine,
+		CustomDashLine,
+	};
+	enum cap_style_t
+	{
+		FlatCap = 0,
+		SquareCap,
+		RoundCap,
+	};
+	enum join_style_t
+	{
+		MiterJoin = 0,
+		BevelJoin,
+		RoundJoin,
+	};
+	style_t Style = SolidLine;
+	cap_style_t CapStyle = RoundCap;
+	join_style_t JoinStyle = BevelJoin;
+	UIColor Color = UIColor{ 0, 0, 0, 1 };
+	float Width = 2.0f, DashOffset = 0.0f, MiterLimit = 10.0f;
+	float DashPattern[12] = {};
+};
+static constexpr UIPen UINoPen
+{
+	.Style = UIPen::NoPen,
+};
+static constexpr UIPen UIBlackPen
+{
+	.Color { 0,0,0,1 },
+};
+static constexpr UIPen UIWhitePen
+{
+	.Color { 1,1,1,1 },
+};
+static constexpr UIPen UIRedPen
+{
+	.Color { 1,0,0,1 },
+};
+static constexpr UIPen UIGreenPen
+{
+	.Color { 0,1,0,1 },
+};
+static constexpr UIPen UIBluePen
+{
+	.Color { 0,0,1,1 },
+};
+static constexpr UIPen UIFramePen
+{
+	.Color { 110 / 255.0f, 90 / 255.0f, 58 / 255.0f, 1.0f },
+	.Width = 1.0f,
+};
+
+struct UIBrush
+{
+	enum style_t
+	{
+		NoBrush = 0,
+		SolidPattern,
+		Dense1Pattern,
+		Dense2Pattern,
+		Dense3Pattern,
+		Dense4Pattern,
+		Dense5Pattern,
+		Dense6Pattern,
+		Dense7Pattern,
+		HorPattern,
+		VerPattern,
+		CrossPattern,
+		BDiagPattern,
+		FDiagPattern,
+		DiagCrossPattern,
+		LinearGradientPattern,
+		ConicalGradientPattern,
+		RadialGradientPattern,
+		TexturePattern,
+	};
+	style_t Style = SolidPattern;
+	UIColor Color = UIColor{ 1, 1, 1, 1 };
+};
+static constexpr UIBrush UINoBrush
+{
+	.Style = UIBrush::NoBrush,
+};
+static constexpr UIBrush UIBlackBrush
+{
+	.Color { 0,0,0,1 },
+};
+static constexpr UIBrush UIWhiteBrush
+{
+	.Color { 1,1,1,1 },
+};
+static constexpr UIBrush UIRedBrush
+{
+	.Color { 1,0,0,1 },
+};
+static constexpr UIBrush UIGreenBrush
+{
+	.Color { 0,1,0,1 },
+};
+static constexpr UIBrush UIBlueBrush
+{
+	.Color { 0,0,1,1 },
+};
+static constexpr UIBrush UIFrameBrush
+{
+	.Color { 28 / 255.0f, 24 / 255.0f, 20 / 255.0f, 1.0f },
+};
+static constexpr UIBrush UIInsetBrush
+{
+	.Color { 16 / 255.0f, 14 / 255.0f, 12 / 255.0f, 1.0f },
+};
+static constexpr UIBrush UITextBrush
+{
+	.Color { 230 / 255.0f, 215 / 255.0f, 184 / 255.0f, 1.0f },
+};
+static constexpr UIBrush UIMutedBrush
+{
+	.Color { 138 / 255.0f, 123 / 255.0f, 102 / 255.0f, 1.0f },
+};
+static constexpr UIBrush UIInkBrush
+{
+	.Color { 20 / 255.0f, 15 / 255.0f, 12 / 255.0f, 1.0f },
+};
+static constexpr UIPen UIAccentPen
+{
+	.Color { 212 / 255.0f, 168 / 255.0f, 83 / 255.0f, 1.0f },
+	.Width = 1.0f,
+};
+static constexpr UIPen UIAccentHoverPen
+{
+	.Color { 240 / 255.0f, 212 / 255.0f, 138 / 255.0f, 1.0f },
+	.Width = 1.0f,
+};
+static constexpr UIPen UIAccentPressPen
+{
+	.Color { 140 / 255.0f, 106 / 255.0f, 47 / 255.0f, 1.0f },
+	.Width = 1.0f,
+};
+static constexpr UIBrush UIAccentBrush
+{
+	.Color { 212 / 255.0f, 168 / 255.0f, 83 / 255.0f, 1.0f },
+};
+static constexpr UIBrush UIAccentHoverBrush
+{
+	.Color { 50 / 255.0f, 42 / 255.0f, 32 / 255.0f, 1.0f },
+};
+static constexpr UIBrush UIAccentPressBrush
+{
+	.Color { 16 / 255.0f, 13 / 255.0f, 10 / 255.0f, 1.0f },
+};
+static constexpr UIBrush UIAccentSoftBrush
+{
+	.Color { 42 / 255.0f, 36 / 255.0f, 28 / 255.0f, 1.0f },
+};
+static constexpr UIPen UIDisabledPen
+{
+	.Color { 58 / 255.0f, 52 / 255.0f, 44 / 255.0f, 1.0f },
+	.Width = 1.0f,
+};
+static constexpr UIBrush UIDisabledBrush
+{
+	.Color { 20 / 255.0f, 18 / 255.0f, 16 / 255.0f, 1.0f },
+};
+static constexpr UIBrush UIThumbBrush
+{
+	.Color { 140 / 255.0f, 115 / 255.0f, 68 / 255.0f, 1.0f },
+};
+
+#ifndef OPENUI_FONT_FAMILY
+#define OPENUI_FONT_FAMILY "Segoe UI Emoji"
+#endif
+
+struct UIFont
+{
+	enum align_t
+	{
+		AlignLeft = 0x0001,
+		AlignRight = 0x0002,
+		AlignCenter = 0x0004,
+		AlignJustify = 0x0008,
+		AlignTop = 0x0020,
+		AlignBottom = 0x0040,
+		AlignVCenter = 0x0080,
+		AlignBaseline = 0x0100,
+	};
+	enum direction_t
+	{
+		DirectionAutoLayout = 0,
+		DirectionLeftToRight = 1,
+		DirectionRightToLeft = 2,
+	};
+	enum ellipsize_t
+	{
+		EllipsizeNone = 0,
+		EllipsizeStart = 1,
+		EllipsizeMiddle = 2,
+		EllipsizeEnd = 3,
+	};
+	enum style_t
+	{
+		StyleNormal = 0,
+		StyleOblique = 1,
+		StyleItalic = 2,
+	};
+	enum weight_t
+	{
+		WeightThin = 100,
+		WeightExtraLight = 200,
+		WeightLight = 300,
+		WeightNormal = 400,
+		WeightMedium = 500,
+		WeightDemiBold = 600,
+		WeightBold = 700,
+		WeightExtraBold = 800,
+		WeightBlack = 900,
+	};
+	bool LineWrap = false;
+	UIString Family = OPENUI_FONT_FAMILY;
+	uint32_t Align = AlignLeft;
+	style_t Style = StyleNormal;
+	weight_t Weight = WeightNormal;
+	ellipsize_t Ellipsize = EllipsizeEnd;
+	direction_t Direction = DirectionAutoLayout;
+	float LineSpacing = 0;
+	uint32_t Size = 14, Spacing = 0;
+};
+using UIFontAlign = UIFont::align_t;
+using UIFontAligns = uint32_t;
+using UIFontDirection = UIFont::direction_t;
+using UIFontEllipsize = UIFont::ellipsize_t;
+using UIFontStyle = UIFont::style_t;
+using UIFontWeight = UIFont::weight_t;
 
 template <class T, class E = uint8_t>
 struct UIValue
@@ -883,64 +963,10 @@ using UIValue4F = UIArray<UIValueF, 4>;
 
 namespace UI
 {
-	enum DisplayType
-	{
-		DisplayFlex,
-		DisplayNone,
-	};
-
-	enum PositionType
-	{
-		PositionStatic,
-		PositionRelative,
-		PositionAbsolute,
-	};
-
-	enum AlignItems
-	{
-		AlignAuto,
-		AlignFlexStart,
-		AlignCenter,
-		AlignFlexEnd,
-		AlignStretch,
-		AlignBaseline,
-		AlignSpaceBetween,
-		AlignSpaceAround,
-		AlignSpaceEvenly,
-	};
-	enum FlexDirection
-	{
-		FlexDirectionColumn,
-		FlexDirectionColumnReverse,
-		FlexDirectionRow,
-		FlexDirectionRowReverse,
-	};
-	enum FlexWrap
-	{
-		FlexNoWrap,
-		FlexDoWrap,
-		FlexWrapReverse,
-	};
-	using AlignContent = AlignItems;
-	enum JustifyContent
-	{
-		JustifyFlexStart,
-		JustifyCenter,
-		JustifyFlexEnd,
-		JustifySpaceBetween,
-		JustifySpaceAround,
-		JustifySpaceEvenly,
-	};
-
-	using FlexGrow = UIValueF;
-	using FlexBasis = UIValueF;
-	using FlexShrink = UIValueF;
-	using AlignSelf = AlignItems;
-
-	enum ValueUnit : uint8_t { UnitNone = 0, UnitPoint, UnitPercent, UnitAuto, };
-
 	enum Orientation : uint8_t { Horizontal = 0, Vertical = 1, };
-};
+}
+
+// ============================================
 
 inline UIRect UIOverlap(UIRect const& viewport, UIRect const& client)
 {

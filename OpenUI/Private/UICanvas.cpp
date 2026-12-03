@@ -9,7 +9,18 @@
 *
 * =================================================*/
 #include "../UICanvas.h"
+#include "../Default/UIButton.h"
+#include "../Default/UICombo.h"
+#include "../Default/UIInput.h"
+#include "../Default/UIText.h"
+#include "../Default/UILine.h"
+#include "OpenUI/Default/UICheck.h"
+#include "OpenUI/Default/UIProgress.h"
+#include "OpenUI/Default/UIRadio.h"
 #include <yoga/Yoga.h>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 struct UITopLevelWidget
 {
@@ -17,39 +28,87 @@ struct UITopLevelWidget
 	int32_t ZOrder;
 };
 
-class UICanvasPrivateData : public UICanvasPrivate
+struct UICanvasPrivate : UIPrivate
 {
-public:
+	UIImage Target;
 	UIConfig Config;
+	UIDeviceRaw Device;
 	UIRenderRef Render;
 	UIPainterRef Painter;
 	UIBuilderRef Builder;
 	UIWidgetRaw Focus;
-	bool NeedLayout = true, NeedPaint = true;
+	bool NeedLayout = true;
+	UIStringMap<UIRenderRef> EffectorMap;
 	UIList<UIPrimitive> RenderList;
 	UIList<UIWidgetRaw> AnimateList;
 	UIList<UIWidgetRef> TopLevelView;
 	UIList<UITopLevelWidget> TopLevelList;
 };
-#define PRIVATE() ((UICanvasPrivateData*) m_Private)
+#define PRIVATE() ((UICanvasPrivate*) m_Private)
 
 UICanvas::UICanvas(UIConfig config)
 {
-	m_Private = new UICanvasPrivateData;
-
+	m_Private = new UICanvasPrivate;
+	PRIVATE()->Device = nullptr;
 	PRIVATE()->Config = config;
 	PRIVATE()->Builder = UINew<UIBuilder>(this);
+
+	// TODO: Embedded Factory from https://developer.mozilla.org/zh-CN/docs/Web/HTML/Reference/Elements
+
+	PRIVATE()->Builder->setFactory("body", UINew<UIWidgetFactory<UIWidget>>());
+	PRIVATE()->Builder->setFactory("div", UINew<UIWidgetFactory<UIWidget>>());
+	PRIVATE()->Builder->setFactory("hr", UINew<UIWidgetFactory<UIHLine>>());
+	PRIVATE()->Builder->setFactory("h1", UINew<UIWidgetFactory<UILabel>>());
+	PRIVATE()->Builder->setFactory("h2", UINew<UIWidgetFactory<UILabel>>());
+	PRIVATE()->Builder->setFactory("h3", UINew<UIWidgetFactory<UILabel>>());
+	PRIVATE()->Builder->setFactory("h4", UINew<UIWidgetFactory<UILabel>>());
+	PRIVATE()->Builder->setFactory("h5", UINew<UIWidgetFactory<UILabel>>());
+	PRIVATE()->Builder->setFactory("h6", UINew<UIWidgetFactory<UILabel>>());
+	PRIVATE()->Builder->setFactory("p", UINew<UIWidgetFactory<UILabel>>());
+	PRIVATE()->Builder->setFactory("label", UINew<UIWidgetFactory<UILabel>>());
+	PRIVATE()->Builder->setFactory("button", UINew<UIWidgetFactory<UIButton>>());
+	PRIVATE()->Builder->setFactory("button:hover", UINew<UIWidgetFactory<UIButton>>());
+	PRIVATE()->Builder->setFactory("text", UINew<UIWidgetFactory<UIInput>>());
+	PRIVATE()->Builder->setFactory("textarea", UINew<UIWidgetFactory<UIText>>());
+	PRIVATE()->Builder->setFactory("select", UINew<UIWidgetFactory<UICombo>>());
+	PRIVATE()->Builder->setFactory("radio", UINew<UIWidgetFactory<UIRadio>>());
+	PRIVATE()->Builder->setFactory("checkbox", UINew<UIWidgetFactory<UICheck>>());
+	PRIVATE()->Builder->setFactory("progress", UINew<UIWidgetFactory<UIProgress>>());
 }
 
 UICanvas::~UICanvas()
 {
-	delete m_Private;
-	m_Private = nullptr;
+	delete m_Private; m_Private = nullptr;
 }
 
 UIConfig const& UICanvas::getConfig() const
 {
 	return PRIVATE()->Config;
+}
+
+UIBuilderRaw UICanvas::getBuilder() const
+{
+	return PRIVATE()->Builder.get();
+}
+
+UIDeviceRaw UICanvas::getDevice() const
+{
+	return PRIVATE()->Device;
+}
+
+void UICanvas::setDevice(UIDeviceRaw value)
+{
+	PRIVATE()->Device = value;
+}
+
+UIImageRaw UICanvas::getTarget() const
+{
+	return &PRIVATE()->Target;
+}
+
+void UICanvas::setTarget(UIImage value)
+{
+	PRIVATE()->Target = value;
 }
 
 UIPainterRaw UICanvas::getPainter() const
@@ -62,19 +121,19 @@ void UICanvas::setPainter(UIPainterRef value)
 	PRIVATE()->Painter = value;
 }
 
-UIRenderRaw UICanvas::getRender() const
+UIRenderRaw UICanvas::getRender(UIString name) const
 {
-	return PRIVATE()->Render.get();
+	if (name.empty()) return PRIVATE()->Render.get();
+	auto result = PRIVATE()->EffectorMap.find(name);
+	if (result == PRIVATE()->EffectorMap.end()) return nullptr;
+	return result->second.get();
 }
 
 void UICanvas::setRender(UIRenderRef value)
 {
-	PRIVATE()->Render = value;
-}
-
-UIBuilderRaw UICanvas::getBuilder() const
-{
-	return PRIVATE()->Builder.get();
+	if (value == nullptr) return;
+	if (value->getName().empty()) PRIVATE()->Render = value;
+	else PRIVATE()->EffectorMap[value->getName()] = value;
 }
 
 UIWidgetRaw UICanvas::getFocus() const
@@ -93,7 +152,7 @@ void UICanvas::setAnimate(UIWidgetRaw value, bool animate)
 	{
 		auto result = std::find(PRIVATE()->AnimateList.begin(), PRIVATE()->AnimateList.end(), value);
 		if (result == PRIVATE()->AnimateList.end())
-			PRIVATE()->AnimateList.push_back(value);
+			PRIVATE()->AnimateList.emplace_back(value);
 	}
 	else
 	{
@@ -105,25 +164,25 @@ void UICanvas::setAnimate(UIWidgetRaw value, bool animate)
 void UICanvas::sendEvent(UIReactorRaw sender, UIEventRaw event)
 {
 	UILambda<void(UIWidgetRaw)> foreach_func;
-	foreach_func = [&](UIWidgetRaw element)
+	foreach_func = [&](UIWidgetRaw widget)
 	{
-		if (element->getVisible() == false) return;
-		if (element->getEventFilter())
+		if (widget->getVisible() == false) return;
+		if (widget->getEventFilter())
 		{
-			if (element->getEventFilter()->filter(element, event)) return;
+			if (widget->getEventFilter()->filter(widget, event)) return;
 		}
 		else
 		{
-			if (element->filter(element, event)) return;
+			if (widget->filter(widget, event)) return;
 		}
-		auto childList = element->getWidgets();
+		auto childList = widget->getWidgets();
 		for (size_t i = 0; i < childList.size(); ++i) foreach_func(childList[i].get());
-		if (event->Accept == false) element->handle(sender, event);
+		if (event->Accept == false) widget->handle(sender, event);
 	};
 	for (size_t i = 0; i < PRIVATE()->TopLevelList.size(); ++i)
 	{
-		auto element = PRIVATE()->TopLevelList[PRIVATE()->TopLevelList.size() - 1 - i].Widget.get();
-		foreach_func(element);
+		auto widget = PRIVATE()->TopLevelList[PRIVATE()->TopLevelList.size() - 1 - i].Widget.get();
+		foreach_func(widget);
 		break;
 	}
 }
@@ -189,7 +248,6 @@ UIListView<const UIWidgetRef> UICanvas::getWidget() const
 void UICanvas::layoutWidget()
 {
 	PRIVATE()->NeedLayout = true;
-	paintWidget();
 }
 
 bool UICanvas::layoutWidget(UIRect client)
@@ -197,427 +255,725 @@ bool UICanvas::layoutWidget(UIRect client)
 	if (PRIVATE()->NeedLayout == false) return false;
 	PRIVATE()->NeedLayout = false;
 
-	UILambda<void(UIWidgetRaw, UIRect)> arrange_func;
-	arrange_func = [&](UIWidgetRaw element, UIRect client)
+	UILambda<void(UIWidgetRaw, bool)> style_func;
+	style_func = [&style_func](UIWidgetRaw widget, bool dirty)
 	{
-		element->arrange(element->getBounds());
-		for (size_t i = 0; i < element->getWidgets().size(); ++i)
+		dirty |= widget->getStyles()->getDirty();
+		if (dirty == false) return;
+		widget->getStyles()->setDirty(false);
+
+		if (widget->getParent() == nullptr) widget->getStyleComputed()->compute(nullptr);
+		else widget->getStyleComputed()->compute(widget->getParent()->getStyleComputed());
+
+		for (size_t i = 0; i < widget->getWidgets().size(); ++i)
 		{
-			arrange_func(element->getWidgets()[i].get(), element->getBounds());
+			style_func(widget->getWidgets()[i].get(), dirty);
+		}
+	};
+
+	UILambda<void(UIWidgetRaw, UIRect)> arrange_func;
+	arrange_func = [&](UIWidgetRaw widget, UIRect client)
+	{
+		widget->arrange(widget->getBounds());
+		for (size_t i = 0; i < widget->getWidgets().size(); ++i)
+		{
+			arrange_func(widget->getWidgets()[i].get(), widget->getBounds());
 		}
 	};
 
 	UILambda<YGNodeRef(UIWidgetRaw, UIRect)> foreach_func;
-	foreach_func = [&](UIWidgetRaw element, UIRect client)-> YGNodeRef
+	foreach_func = [&](UIWidgetRaw widget, UIRect client)-> YGNodeRef
 	{
 		auto node = YGNodeNew();
 
-		switch (element->getDisplayType())
+		switch (widget->getDisplayType().Value)
 		{
-		case UI::DisplayFlex: YGNodeStyleSetDisplay(node, YGDisplayFlex);
+		default:
+		case UI_CSS_DISPLAY_NONE: YGNodeStyleSetDisplay(node, YGDisplayNone);
 			break;
-		case UI::DisplayNone: YGNodeStyleSetDisplay(node, YGDisplayNone);
+		case UI_CSS_DISPLAY_FLEX:
+		case UI_CSS_DISPLAY_INLINE_FLEX: YGNodeStyleSetDisplay(node, YGDisplayFlex);
+			break;
+		case UI_CSS_DISPLAY_GRID:
+		case UI_CSS_DISPLAY_INLINE_GRID: YGNodeStyleSetDisplay(node, YGDisplayGrid);
+			break;
+		case UI_CSS_DISPLAY_CONTENTS: YGNodeStyleSetDisplay(node, YGDisplayContents);
 			break;
 		}
-		switch (element->getPositionType())
+		switch (widget->getStyle<UIPropDirection>("direction").Value)
 		{
-		case UI::PositionStatic: YGNodeStyleSetPositionType(node, YGPositionTypeStatic);
+		default:
+		case UI_CSS_DIRECTION_INHERIT: YGNodeStyleSetDirection(node, YGDirectionInherit);
 			break;
-		case UI::PositionRelative: YGNodeStyleSetPositionType(node, YGPositionTypeRelative);
+		case UI_CSS_DIRECTION_LTR: YGNodeStyleSetDirection(node, YGDirectionLTR);
 			break;
-		case UI::PositionAbsolute: YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
+		case UI_CSS_DIRECTION_RTL: YGNodeStyleSetDirection(node, YGDirectionRTL);
 			break;
 		}
-		switch (element->getFixedPosX().Unit)
+		switch (widget->getStyle<UIPropBoxSizing>("box-sizing").Value)
 		{
-		case UI::UnitNone: YGNodeStyleSetPosition(node, YGEdge::YGEdgeLeft, UINAN);
+		default:
+		case UI_CSS_BOX_SIZING_CONTENT_BOX: YGNodeStyleSetBoxSizing(node, YGBoxSizingContentBox);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetPosition(node, YGEdge::YGEdgeLeft, element->getFixedPosX());
-			break;
-		case UI::UnitPercent: YGNodeStyleSetPositionPercent(node, YGEdge::YGEdgeLeft, element->getFixedPosX());
+		case UI_CSS_BOX_SIZING_BORDER_BOX: YGNodeStyleSetBoxSizing(node, YGBoxSizingBorderBox);
 			break;
 		}
-		switch (element->getFixedPosY().Unit)
+		switch (widget->getStyle<UIPropOverflowX>("overflow-x").Value)
 		{
-		case UI::UnitNone: YGNodeStyleSetPosition(node, YGEdge::YGEdgeTop, UINAN);
+		default:
+		case UI_CSS_OVERFLOW_X_VISIBLE: YGNodeStyleSetOverflow(node, YGOverflowVisible);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetPosition(node, YGEdge::YGEdgeTop, element->getFixedPosY());
+		case UI_CSS_OVERFLOW_X_HIDDEN:
+		case UI_CSS_OVERFLOW_X_CLIP: YGNodeStyleSetOverflow(node, YGOverflowHidden);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetPositionPercent(node, YGEdge::YGEdgeTop, element->getFixedPosY());
+		case UI_CSS_OVERFLOW_X_SCROLL:
+		case UI_CSS_OVERFLOW_X_AUTO: YGNodeStyleSetOverflow(node, YGOverflowScroll);
 			break;
 		}
-		switch (element->getFixedWidth().Unit)
+		auto aspectRatio = widget->getStyle<UIPropAspectRatio>("aspect-ratio");
+		if (aspectRatio.Auto == false) YGNodeStyleSetAspectRatio(node, aspectRatio.Value);
+		switch (widget->getPositionType().Value)
 		{
-		case UI::UnitNone: YGNodeStyleSetWidth(node, UINAN);
+		default:
+		case UI_CSS_POSITION_STATIC: YGNodeStyleSetPositionType(node, YGPositionTypeStatic);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetWidth(node, element->getFixedWidth());
+		case UI_CSS_POSITION_RELATIVE: YGNodeStyleSetPositionType(node, YGPositionTypeRelative);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetWidthPercent(node, element->getFixedWidth());
-			break;
-		case UI::UnitAuto: YGNodeStyleSetWidthAuto(node);
+		case UI_CSS_POSITION_ABSOLUTE: YGNodeStyleSetPositionType(node, YGPositionTypeAbsolute);
 			break;
 		}
-		switch (element->getFixedHeight().Unit)
+		switch (widget->getFixedPosX().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetHeight(node, UINAN);
+		default:
+		case UI_CSS_LEFT_AUTO: YGNodeStyleSetPosition(node, YGEdgeLeft, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetHeight(node, element->getFixedHeight());
+		case UI_CSS_LEFT_LENGTH: YGNodeStyleSetPosition(node, YGEdgeLeft, widget->getFixedPosX().Value);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetHeightPercent(node, element->getFixedHeight());
-			break;
-		case UI::UnitAuto: YGNodeStyleSetHeightAuto(node);
+		case UI_CSS_LEFT_PERCENTAGE: YGNodeStyleSetPositionPercent(node, YGEdgeLeft, widget->getFixedPosX().Value);
 			break;
 		}
-		switch (element->getMinWidth().Unit)
+		switch (widget->getFixedPosY().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetMinWidth(node, UINAN);
+		default:
+		case UI_CSS_TOP_AUTO: YGNodeStyleSetPosition(node, YGEdgeTop, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetMinWidth(node, element->getMinWidth());
+		case UI_CSS_TOP_LENGTH: YGNodeStyleSetPosition(node, YGEdgeTop, widget->getFixedPosY().Value);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetMinWidthPercent(node, element->getMinWidth());
+		case UI_CSS_TOP_PERCENTAGE: YGNodeStyleSetPositionPercent(node, YGEdgeTop, widget->getFixedPosY().Value);
 			break;
 		}
-		switch (element->getMinHeight().Unit)
+		switch (widget->getFixedWidth().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetMinHeight(node, UINAN);
+		default: YGNodeStyleSetWidth(node, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetMinHeight(node, element->getMinHeight());
+		case UI_CSS_WIDTH_AUTO: YGNodeStyleSetWidthAuto(node);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetMinHeightPercent(node, element->getMinHeight());
+		case UI_CSS_WIDTH_LENGTH: YGNodeStyleSetWidth(node, widget->getFixedWidth().Value);
+			break;
+		case UI_CSS_WIDTH_PERCENTAGE: YGNodeStyleSetWidthPercent(node, widget->getFixedWidth().Value);
+			break;
+		case UI_CSS_WIDTH_MIN_CONTENT:
+		case UI_CSS_WIDTH_MAX_CONTENT: YGNodeStyleSetWidthMaxContent(node);
+			break;
+		case UI_CSS_WIDTH_FIT_CONTENT: YGNodeStyleSetWidthFitContent(node);
+			break;
+		case UI_CSS_WIDTH_STRETCH: YGNodeStyleSetWidthStretch(node);
 			break;
 		}
-		switch (element->getMaxWidth().Unit)
+		switch (widget->getFixedHeight().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetMaxWidth(node, UINAN);
+		default: YGNodeStyleSetHeight(node, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetMaxWidth(node, element->getMaxWidth());
+		case UI_CSS_HEIGHT_AUTO: YGNodeStyleSetHeightAuto(node);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetMaxWidthPercent(node, element->getMaxWidth());
+		case UI_CSS_HEIGHT_LENGTH: YGNodeStyleSetHeight(node, widget->getFixedHeight().Value);
+			break;
+		case UI_CSS_HEIGHT_PERCENTAGE: YGNodeStyleSetHeightPercent(node, widget->getFixedHeight().Value);
+			break;
+		case UI_CSS_HEIGHT_MIN_CONTENT:
+		case UI_CSS_HEIGHT_MAX_CONTENT: YGNodeStyleSetHeightMaxContent(node);
+			break;
+		case UI_CSS_HEIGHT_FIT_CONTENT: YGNodeStyleSetHeightFitContent(node);
+			break;
+		case UI_CSS_HEIGHT_STRETCH: YGNodeStyleSetHeightStretch(node);
 			break;
 		}
-		switch (element->getMaxHeight().Unit)
+		switch (widget->getMinWidth().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetMaxHeight(node, UINAN);
+		default: YGNodeStyleSetMinWidth(node, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetMaxHeight(node, element->getMaxHeight());
+		case UI_CSS_MIN_WIDTH_LENGTH: YGNodeStyleSetMinWidth(node, widget->getMinWidth().Value);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetMaxHeightPercent(node, element->getMaxHeight());
+		case UI_CSS_MIN_WIDTH_PERCENTAGE: YGNodeStyleSetMinWidthPercent(node, widget->getMinWidth().Value);
+			break;
+		case UI_CSS_MIN_WIDTH_MIN_CONTENT:
+		case UI_CSS_MIN_WIDTH_MAX_CONTENT: YGNodeStyleSetMinWidthMaxContent(node);
+			break;
+		case UI_CSS_MIN_WIDTH_FIT_CONTENT: YGNodeStyleSetMinWidthFitContent(node);
+			break;
+		case UI_CSS_MIN_WIDTH_STRETCH: YGNodeStyleSetMinWidthStretch(node);
 			break;
 		}
-		YGNodeStyleSetBorder(node, YGEdgeLeft, element->getBorder()[0]);
-		YGNodeStyleSetBorder(node, YGEdgeTop, element->getBorder()[1]);
-		YGNodeStyleSetBorder(node, YGEdgeRight, element->getBorder()[2]);
-		YGNodeStyleSetBorder(node, YGEdgeBottom, element->getBorder()[3]);
-		switch (element->getMargin()[0].Unit)
+		switch (widget->getMinHeight().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetMargin(node, YGEdgeLeft, UINAN);
+		default: YGNodeStyleSetMinHeight(node, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetMargin(node, YGEdgeLeft, element->getMargin()[0]);
+		case UI_CSS_MIN_HEIGHT_LENGTH: YGNodeStyleSetMinHeight(node, widget->getMinHeight().Value);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetMarginPercent(node, YGEdgeLeft, element->getMargin()[0]);
+		case UI_CSS_MIN_HEIGHT_PERCENTAGE: YGNodeStyleSetMinHeightPercent(node, widget->getMinHeight().Value);
 			break;
-		case UI::UnitAuto: YGNodeStyleSetMarginAuto(node, YGEdgeLeft);
+		case UI_CSS_MIN_HEIGHT_MIN_CONTENT:
+		case UI_CSS_MIN_HEIGHT_MAX_CONTENT: YGNodeStyleSetMinHeightMaxContent(node);
+			break;
+		case UI_CSS_MIN_HEIGHT_FIT_CONTENT: YGNodeStyleSetMinHeightFitContent(node);
+			break;
+		case UI_CSS_MIN_HEIGHT_STRETCH: YGNodeStyleSetMinHeightStretch(node);
 			break;
 		}
-		switch (element->getMargin()[1].Unit)
+		switch (widget->getMaxWidth().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetMargin(node, YGEdgeTop, UINAN);
+		default: YGNodeStyleSetMaxWidth(node, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetMargin(node, YGEdgeTop, element->getMargin()[1]);
+		case UI_CSS_MAX_WIDTH_LENGTH: YGNodeStyleSetMaxWidth(node, widget->getMaxWidth().Value);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetMarginPercent(node, YGEdgeTop, element->getMargin()[1]);
+		case UI_CSS_MAX_WIDTH_PERCENTAGE: YGNodeStyleSetMaxWidthPercent(node, widget->getMaxWidth().Value);
 			break;
-		case UI::UnitAuto: YGNodeStyleSetMarginAuto(node, YGEdgeTop);
+		case UI_CSS_MAX_WIDTH_MIN_CONTENT:
+		case UI_CSS_MAX_WIDTH_MAX_CONTENT: YGNodeStyleSetMaxWidthMaxContent(node);
+			break;
+		case UI_CSS_MAX_WIDTH_FIT_CONTENT: YGNodeStyleSetMaxWidthFitContent(node);
+			break;
+		case UI_CSS_MAX_WIDTH_STRETCH: YGNodeStyleSetMaxWidthStretch(node);
 			break;
 		}
-		switch (element->getMargin()[2].Unit)
+		switch (widget->getMaxHeight().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetMargin(node, YGEdgeRight, UINAN);
+		default: YGNodeStyleSetMaxHeight(node, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetMargin(node, YGEdgeRight, element->getMargin()[2]);
+		case UI_CSS_MAX_HEIGHT_LENGTH: YGNodeStyleSetMaxHeight(node, widget->getMaxHeight().Value);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetMarginPercent(node, YGEdgeRight, element->getMargin()[2]);
+		case UI_CSS_MAX_HEIGHT_PERCENTAGE: YGNodeStyleSetMaxHeightPercent(node, widget->getMaxHeight().Value);
 			break;
-		case UI::UnitAuto: YGNodeStyleSetMarginAuto(node, YGEdgeRight);
+		case UI_CSS_MAX_HEIGHT_MIN_CONTENT:
+		case UI_CSS_MAX_HEIGHT_MAX_CONTENT: YGNodeStyleSetMaxHeightMaxContent(node);
+			break;
+		case UI_CSS_MAX_HEIGHT_FIT_CONTENT: YGNodeStyleSetMaxHeightFitContent(node);
+			break;
+		case UI_CSS_MAX_HEIGHT_STRETCH: YGNodeStyleSetMaxHeightStretch(node);
 			break;
 		}
-		switch (element->getMargin()[3].Unit)
+		YGNodeStyleSetBorder(node, YGEdgeLeft, widget->getBorderLeft().Value);
+		YGNodeStyleSetBorder(node, YGEdgeTop, widget->getBorderTop().Value);
+		YGNodeStyleSetBorder(node, YGEdgeRight, widget->getBorderRight().Value);
+		YGNodeStyleSetBorder(node, YGEdgeBottom, widget->getBorderBottom().Value);
+		switch (widget->getMarginLeft().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetMargin(node, YGEdgeBottom, UINAN);
+		default: YGNodeStyleSetMargin(node, YGEdgeLeft, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetMargin(node, YGEdgeBottom, element->getMargin()[3]);
+		case UI_CSS_MARGIN_AUTO: YGNodeStyleSetMarginAuto(node, YGEdgeLeft);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetMarginPercent(node, YGEdgeBottom, element->getMargin()[3]);
+		case UI_CSS_MARGIN_LENGTH: YGNodeStyleSetMargin(node, YGEdgeLeft, widget->getMarginLeft().Value);
 			break;
-		case UI::UnitAuto: YGNodeStyleSetMarginAuto(node, YGEdgeBottom);
+		case UI_CSS_MARGIN_PERCENTAGE: YGNodeStyleSetMarginPercent(node, YGEdgeLeft, widget->getMarginLeft().Value);
 			break;
 		}
-		switch (element->getPadding()[0].Unit)
+		switch (widget->getMarginTop().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetPadding(node, YGEdgeLeft, UINAN);
+		default: YGNodeStyleSetMargin(node, YGEdgeTop, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetPadding(node, YGEdgeLeft, element->getPadding()[0]);
+		case UI_CSS_MARGIN_AUTO: YGNodeStyleSetMarginAuto(node, YGEdgeTop);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetPaddingPercent(node, YGEdgeLeft, element->getPadding()[0]);
+		case UI_CSS_MARGIN_LENGTH: YGNodeStyleSetMargin(node, YGEdgeTop, widget->getMarginTop().Value);
+			break;
+		case UI_CSS_MARGIN_PERCENTAGE: YGNodeStyleSetMarginPercent(node, YGEdgeTop, widget->getMarginTop().Value);
 			break;
 		}
-		switch (element->getPadding()[1].Unit)
+		switch (widget->getMarginRight().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetPadding(node, YGEdgeTop, UINAN);
+		default: YGNodeStyleSetMargin(node, YGEdgeRight, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetPadding(node, YGEdgeTop, element->getPadding()[1]);
+		case UI_CSS_MARGIN_AUTO: YGNodeStyleSetMarginAuto(node, YGEdgeRight);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetPaddingPercent(node, YGEdgeTop, element->getPadding()[1]);
+		case UI_CSS_MARGIN_LENGTH: YGNodeStyleSetMargin(node, YGEdgeRight, widget->getMarginRight().Value);
+			break;
+		case UI_CSS_MARGIN_PERCENTAGE: YGNodeStyleSetMarginPercent(node, YGEdgeRight, widget->getMarginRight().Value);
 			break;
 		}
-		switch (element->getPadding()[2].Unit)
+		switch (widget->getMarginBottom().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetPadding(node, YGEdgeRight, UINAN);
+		default: YGNodeStyleSetMargin(node, YGEdgeBottom, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetPadding(node, YGEdgeRight, element->getPadding()[2]);
+		case UI_CSS_MARGIN_AUTO: YGNodeStyleSetMarginAuto(node, YGEdgeBottom);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetPaddingPercent(node, YGEdgeRight, element->getPadding()[2]);
+		case UI_CSS_MARGIN_LENGTH: YGNodeStyleSetMargin(node, YGEdgeBottom, widget->getMarginBottom().Value);
+			break;
+		case UI_CSS_MARGIN_PERCENTAGE: YGNodeStyleSetMarginPercent(node, YGEdgeBottom, widget->getMarginBottom().Value);
 			break;
 		}
-		switch (element->getPadding()[3].Unit)
+		switch (widget->getPaddingLeft().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetPadding(node, YGEdgeBottom, UINAN);
+		default: YGNodeStyleSetPadding(node, YGEdgeLeft, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetPadding(node, YGEdgeBottom, element->getPadding()[3]);
+		case UI_CSS_PADDING_LENGTH: YGNodeStyleSetPadding(node, YGEdgeLeft, widget->getPaddingLeft().Value);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetPaddingPercent(node, YGEdgeBottom, element->getPadding()[3]);
+		case UI_CSS_PADDING_PERCENTAGE: YGNodeStyleSetPaddingPercent(node, YGEdgeLeft, widget->getPaddingLeft().Value);
 			break;
 		}
-		switch (element->getSpacing()[0].Unit)
+		switch (widget->getPaddingTop().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetGap(node, YGGutterRow, 0);
+		default: YGNodeStyleSetPadding(node, YGEdgeTop, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetGap(node, YGGutterRow, element->getSpacing()[0]);
+		case UI_CSS_PADDING_LENGTH: YGNodeStyleSetPadding(node, YGEdgeTop, widget->getPaddingTop().Value);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetGapPercent(node, YGGutterRow, element->getSpacing()[0]);
+		case UI_CSS_PADDING_PERCENTAGE: YGNodeStyleSetPaddingPercent(node, YGEdgeTop, widget->getPaddingTop().Value);
 			break;
 		}
-		switch (element->getSpacing()[1].Unit)
+		switch (widget->getPaddingRight().Type)
 		{
-		case UI::UnitNone: YGNodeStyleSetGap(node, YGGutterColumn, 0);
+		default: YGNodeStyleSetPadding(node, YGEdgeRight, UINAN);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetGap(node, YGGutterColumn, element->getSpacing()[1]);
+		case UI_CSS_PADDING_LENGTH: YGNodeStyleSetPadding(node, YGEdgeRight, widget->getPaddingRight().Value);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetGapPercent(node, YGGutterColumn, element->getSpacing()[1]);
+		case UI_CSS_PADDING_PERCENTAGE: YGNodeStyleSetPaddingPercent(node, YGEdgeRight, widget->getPaddingRight().Value);
 			break;
 		}
-		switch (element->getFlexDirection())
+		switch (widget->getPaddingBottom().Type)
 		{
-		case UI::FlexDirectionColumn: YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumn);
+		default: YGNodeStyleSetPadding(node, YGEdgeBottom, UINAN);
 			break;
-		case UI::FlexDirectionColumnReverse: YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumnReverse);
+		case UI_CSS_PADDING_LENGTH: YGNodeStyleSetPadding(node, YGEdgeBottom, widget->getPaddingBottom().Value);
 			break;
-		case UI::FlexDirectionRow: YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
-			break;
-		case UI::FlexDirectionRowReverse: YGNodeStyleSetFlexDirection(node, YGFlexDirectionRowReverse);
+		case UI_CSS_PADDING_PERCENTAGE: YGNodeStyleSetPaddingPercent(node, YGEdgeBottom, widget->getPaddingBottom().Value);
 			break;
 		}
-		switch (element->getFlexWrap())
+		switch (widget->getFlexDirection().Value)
 		{
-		case UI::FlexNoWrap: YGNodeStyleSetFlexWrap(node, YGWrapNoWrap);
+		default:
+		case UI_CSS_FLEX_DIRECTION_COLUMN: YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumn);
 			break;
-		case UI::FlexDoWrap: YGNodeStyleSetFlexWrap(node, YGWrapWrap);
+		case UI_CSS_FLEX_DIRECTION_COLUMN_REVERSE: YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumnReverse);
 			break;
-		case UI::FlexWrapReverse: YGNodeStyleSetFlexWrap(node, YGWrapWrapReverse);
+		case UI_CSS_FLEX_DIRECTION_ROW: YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
+			break;
+		case UI_CSS_FLEX_DIRECTION_ROW_REVERSE: YGNodeStyleSetFlexDirection(node, YGFlexDirectionRowReverse);
 			break;
 		}
-		switch (element->getAlignContent())
+		switch (widget->getFlexWrap().Value)
 		{
-		case UI::AlignAuto: YGNodeStyleSetAlignContent(node, YGAlignAuto);
+		default:
+		case UI_CSS_FLEX_WRAP_NOWRAP: YGNodeStyleSetFlexWrap(node, YGWrapNoWrap);
 			break;
-		case UI::AlignFlexStart: YGNodeStyleSetAlignContent(node, YGAlignFlexStart);
+		case UI_CSS_FLEX_WRAP_WRAP: YGNodeStyleSetFlexWrap(node, YGWrapWrap);
 			break;
-		case UI::AlignCenter: YGNodeStyleSetAlignContent(node, YGAlignCenter);
-			break;
-		case UI::AlignFlexEnd: YGNodeStyleSetAlignContent(node, YGAlignFlexEnd);
-			break;
-		case UI::AlignStretch: YGNodeStyleSetAlignContent(node, YGAlignStretch);
-			break;
-		case UI::AlignBaseline: YGNodeStyleSetAlignContent(node, YGAlignBaseline);
-			break;
-		case UI::AlignSpaceBetween: YGNodeStyleSetAlignContent(node, YGAlignSpaceEvenly);
-			break;
-		case UI::AlignSpaceAround: YGNodeStyleSetAlignContent(node, YGAlignSpaceAround);
-			break;
-		case UI::AlignSpaceEvenly: YGNodeStyleSetAlignContent(node, YGAlignSpaceEvenly);
+		case UI_CSS_FLEX_WRAP_WRAP_REVERSE: YGNodeStyleSetFlexWrap(node, YGWrapWrapReverse);
 			break;
 		}
-		switch (element->getAlignItems())
+		switch (widget->getAlignContent().Value)
 		{
-		case UI::AlignAuto: YGNodeStyleSetAlignItems(node, YGAlignAuto);
+		default: YGNodeStyleSetAlignContent(node, YGAlignAuto);
 			break;
-		case UI::AlignFlexStart: YGNodeStyleSetAlignItems(node, YGAlignFlexStart);
+		case UI_CSS_ALIGN_CONTENT_FLEX_START: YGNodeStyleSetAlignContent(node, YGAlignFlexStart);
 			break;
-		case UI::AlignCenter: YGNodeStyleSetAlignItems(node, YGAlignCenter);
+		case UI_CSS_ALIGN_CONTENT_FLEX_END: YGNodeStyleSetAlignContent(node, YGAlignFlexEnd);
 			break;
-		case UI::AlignFlexEnd: YGNodeStyleSetAlignItems(node, YGAlignFlexEnd);
+		case UI_CSS_ALIGN_CONTENT_CENTER: YGNodeStyleSetAlignContent(node, YGAlignCenter);
 			break;
-		case UI::AlignStretch: YGNodeStyleSetAlignItems(node, YGAlignStretch);
+		case UI_CSS_ALIGN_CONTENT_STRETCH: YGNodeStyleSetAlignContent(node, YGAlignStretch);
 			break;
-		case UI::AlignBaseline: YGNodeStyleSetAlignItems(node, YGAlignBaseline);
+		case UI_CSS_ALIGN_CONTENT_SPACE_BETWEEN: YGNodeStyleSetAlignContent(node, YGAlignSpaceBetween);
 			break;
-		case UI::AlignSpaceBetween: YGNodeStyleSetAlignItems(node, YGAlignSpaceEvenly);
+		case UI_CSS_ALIGN_CONTENT_SPACE_AROUND: YGNodeStyleSetAlignContent(node, YGAlignSpaceAround);
 			break;
-		case UI::AlignSpaceAround: YGNodeStyleSetAlignItems(node, YGAlignSpaceAround);
+		case UI_CSS_ALIGN_CONTENT_BASE_LINE: YGNodeStyleSetAlignContent(node, YGAlignBaseline);
 			break;
-		case UI::AlignSpaceEvenly: YGNodeStyleSetAlignItems(node, YGAlignSpaceEvenly);
+		case UI_CSS_ALIGN_CONTENT_SPACE_EVENLY: YGNodeStyleSetAlignContent(node, YGAlignSpaceEvenly);
+			break;
+		case UI_CSS_ALIGN_CONTENT_START: YGNodeStyleSetAlignContent(node, YGAlignStart);
+			break;
+		case UI_CSS_ALIGN_CONTENT_END: YGNodeStyleSetAlignContent(node, YGAlignEnd);
 			break;
 		}
-		switch (element->getJustifyContent())
+		switch (widget->getAlignItems().Value)
 		{
-		case UI::JustifyFlexStart: YGNodeStyleSetJustifyContent(node, YGJustifyFlexStart);
+		default: YGNodeStyleSetAlignItems(node, YGAlignAuto);
 			break;
-		case UI::JustifyCenter: YGNodeStyleSetJustifyContent(node, YGJustifyCenter);
+		case UI_CSS_ALIGN_ITEMS_FLEX_START: YGNodeStyleSetAlignItems(node, YGAlignFlexStart);
 			break;
-		case UI::JustifyFlexEnd: YGNodeStyleSetJustifyContent(node, YGJustifyFlexEnd);
+		case UI_CSS_ALIGN_ITEMS_CENTER: YGNodeStyleSetAlignItems(node, YGAlignCenter);
 			break;
-		case UI::JustifySpaceBetween: YGNodeStyleSetJustifyContent(node, YGJustifySpaceBetween);
+		case UI_CSS_ALIGN_ITEMS_FLEX_END: YGNodeStyleSetAlignItems(node, YGAlignFlexEnd);
 			break;
-		case UI::JustifySpaceAround: YGNodeStyleSetJustifyContent(node, YGJustifySpaceAround);
+		case UI_CSS_ALIGN_ITEMS_STRETCH: YGNodeStyleSetAlignItems(node, YGAlignStretch);
 			break;
-		case UI::JustifySpaceEvenly: YGNodeStyleSetJustifyContent(node, YGJustifySpaceEvenly);
+		case UI_CSS_ALIGN_ITEMS_BASELINE: YGNodeStyleSetAlignItems(node, YGAlignBaseline);
+			break;
+		case UI_CSS_ALIGN_ITEMS_SPACE_EVENLY: YGNodeStyleSetAlignItems(node, YGAlignSpaceEvenly);
+			break;
+		case UI_CSS_ALIGN_ITEMS_SPACE_AROUND: YGNodeStyleSetAlignItems(node, YGAlignSpaceAround);
+			break;
+		case UI_CSS_ALIGN_ITEMS_START: YGNodeStyleSetAlignItems(node, YGAlignStart);
+			break;
+		case UI_CSS_ALIGN_ITEMS_END: YGNodeStyleSetAlignItems(node, YGAlignEnd);
 			break;
 		}
-		switch (element->getFlexBasis().Unit)
+		switch (widget->getJustifyContent().Value)
 		{
-		case UI::UnitNone: YGNodeStyleSetFlexBasis(node, UINAN);
+		default:
+		case UI_CSS_JUSTIFY_CONTENT_FLEX_START: YGNodeStyleSetJustifyContent(node, YGJustifyFlexStart);
 			break;
-		case UI::UnitPoint: YGNodeStyleSetFlexBasis(node, element->getFlexBasis());
+		case UI_CSS_JUSTIFY_CONTENT_FLEX_END: YGNodeStyleSetJustifyContent(node, YGJustifyFlexEnd);
 			break;
-		case UI::UnitPercent: YGNodeStyleSetFlexBasisPercent(node, element->getFlexBasis());
+		case UI_CSS_JUSTIFY_CONTENT_CENTER: YGNodeStyleSetJustifyContent(node, YGJustifyCenter);
 			break;
-		case UI::UnitAuto: YGNodeStyleSetFlexBasisAuto(node);
+		case UI_CSS_JUSTIFY_CONTENT_SPACE_BETWEEN: YGNodeStyleSetJustifyContent(node, YGJustifySpaceBetween);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_SPACE_AROUND: YGNodeStyleSetJustifyContent(node, YGJustifySpaceAround);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_SPACE_EVENLY: YGNodeStyleSetJustifyContent(node, YGJustifySpaceEvenly);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_START: YGNodeStyleSetJustifyContent(node, YGJustifyStart);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_END: YGNodeStyleSetJustifyContent(node, YGJustifyEnd);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_STRETCH: YGNodeStyleSetJustifyContent(node, YGJustifyStretch);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_AUTO: YGNodeStyleSetJustifyContent(node, YGJustifyAuto);
 			break;
 		}
-		switch (element->getAlignSelf())
+		switch (widget->getStyle<UIPropJustifyItems>("justify-items").Value)
 		{
-		case UI::AlignAuto: YGNodeStyleSetAlignSelf(node, YGAlignAuto);
+		default:
+		case UI_CSS_JUSTIFY_CONTENT_STRETCH: YGNodeStyleSetJustifyItems(node, YGJustifyStretch);
 			break;
-		case UI::AlignFlexStart: YGNodeStyleSetAlignSelf(node, YGAlignFlexStart);
+		case UI_CSS_JUSTIFY_CONTENT_FLEX_START: YGNodeStyleSetJustifyItems(node, YGJustifyFlexStart);
 			break;
-		case UI::AlignCenter: YGNodeStyleSetAlignSelf(node, YGAlignCenter);
+		case UI_CSS_JUSTIFY_CONTENT_FLEX_END: YGNodeStyleSetJustifyItems(node, YGJustifyFlexEnd);
 			break;
-		case UI::AlignFlexEnd: YGNodeStyleSetAlignSelf(node, YGAlignFlexEnd);
+		case UI_CSS_JUSTIFY_CONTENT_CENTER: YGNodeStyleSetJustifyItems(node, YGJustifyCenter);
 			break;
-		case UI::AlignStretch: YGNodeStyleSetAlignSelf(node, YGAlignStretch);
+		case UI_CSS_JUSTIFY_CONTENT_SPACE_BETWEEN: YGNodeStyleSetJustifyItems(node, YGJustifySpaceBetween);
 			break;
-		case UI::AlignBaseline: YGNodeStyleSetAlignSelf(node, YGAlignBaseline);
+		case UI_CSS_JUSTIFY_CONTENT_SPACE_AROUND: YGNodeStyleSetJustifyItems(node, YGJustifySpaceAround);
 			break;
-		case UI::AlignSpaceBetween: YGNodeStyleSetAlignSelf(node, YGAlignSpaceEvenly);
+		case UI_CSS_JUSTIFY_CONTENT_SPACE_EVENLY: YGNodeStyleSetJustifyItems(node, YGJustifySpaceEvenly);
 			break;
-		case UI::AlignSpaceAround: YGNodeStyleSetAlignSelf(node, YGAlignSpaceAround);
+		case UI_CSS_JUSTIFY_CONTENT_START: YGNodeStyleSetJustifyItems(node, YGJustifyStart);
 			break;
-		case UI::AlignSpaceEvenly: YGNodeStyleSetAlignSelf(node, YGAlignSpaceEvenly);
+		case UI_CSS_JUSTIFY_CONTENT_END: YGNodeStyleSetJustifyItems(node, YGJustifyEnd);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_AUTO: YGNodeStyleSetJustifyItems(node, YGJustifyAuto);
 			break;
 		}
-		YGNodeStyleSetFlexGrow(node, element->getFlexGrow());
-		YGNodeStyleSetFlexShrink(node, element->getFlexShrink());
+		switch (widget->getFlexBasis().Type)
+		{
+		default: YGNodeStyleSetFlexBasis(node, UINAN);
+			break;
+		case UI_CSS_FLEX_BASIS_AUTO: YGNodeStyleSetFlexBasisAuto(node);
+			break;
+		case UI_CSS_FLEX_BASIS_LENGTH: YGNodeStyleSetFlexBasis(node, widget->getFlexBasis().Value);
+			break;
+		case UI_CSS_FLEX_BASIS_PERCENTAGE: YGNodeStyleSetFlexBasisPercent(node, widget->getFlexBasis().Value);
+			break;
+		case UI_CSS_FLEX_BASIS_MIN_CONTENT:
+		case UI_CSS_FLEX_BASIS_MAX_CONTENT: YGNodeStyleSetFlexBasisMaxContent(node);
+			break;
+		case UI_CSS_FLEX_BASIS_FIT_CONTENT: YGNodeStyleSetFlexBasisFitContent(node);
+			break;
+		case UI_CSS_FLEX_BASIS_STRETCH: YGNodeStyleSetFlexBasisStretch(node);
+			break;
+		}
+		switch (widget->getStyle<UIPropJustifySelf>("justify-self").Value)
+		{
+		default:
+		case UI_CSS_JUSTIFY_CONTENT_AUTO: YGNodeStyleSetJustifySelf(node, YGJustifyAuto);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_FLEX_START: YGNodeStyleSetJustifySelf(node, YGJustifyFlexStart);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_FLEX_END: YGNodeStyleSetJustifySelf(node, YGJustifyFlexEnd);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_CENTER: YGNodeStyleSetJustifySelf(node, YGJustifyCenter);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_SPACE_BETWEEN: YGNodeStyleSetJustifySelf(node, YGJustifySpaceBetween);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_SPACE_AROUND: YGNodeStyleSetJustifySelf(node, YGJustifySpaceAround);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_SPACE_EVENLY: YGNodeStyleSetJustifySelf(node, YGJustifySpaceEvenly);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_STRETCH: YGNodeStyleSetJustifySelf(node, YGJustifyStretch);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_START: YGNodeStyleSetJustifySelf(node, YGJustifyStart);
+			break;
+		case UI_CSS_JUSTIFY_CONTENT_END: YGNodeStyleSetJustifySelf(node, YGJustifyEnd);
+			break;
+		}
+		switch (widget->getAlignSelf().Value)
+		{
+		default:
+		case UI_CSS_ALIGN_SELF_AUTO: YGNodeStyleSetAlignSelf(node, YGAlignAuto);
+			break;
+		case UI_CSS_ALIGN_SELF_FLEX_START: YGNodeStyleSetAlignSelf(node, YGAlignFlexStart);
+			break;
+		case UI_CSS_ALIGN_SELF_FLEX_END: YGNodeStyleSetAlignSelf(node, YGAlignFlexEnd);
+			break;
+		case UI_CSS_ALIGN_SELF_CENTER: YGNodeStyleSetAlignSelf(node, YGAlignCenter);
+			break;
+		case UI_CSS_ALIGN_SELF_STRETCH: YGNodeStyleSetAlignSelf(node, YGAlignStretch);
+			break;
+		case UI_CSS_ALIGN_SELF_BASELINE: YGNodeStyleSetAlignSelf(node, YGAlignBaseline);
+			break;
+		case UI_CSS_ALIGN_SPACE_EVENLY: YGNodeStyleSetAlignSelf(node, YGAlignSpaceEvenly);
+			break;
+		case UI_CSS_ALIGN_SPACE_AROUND: YGNodeStyleSetAlignSelf(node, YGAlignSpaceAround);
+			break;
+		case UI_CSS_ALIGN_SELF_START: YGNodeStyleSetAlignSelf(node, YGAlignStart);
+			break;
+		case UI_CSS_ALIGN_SELF_END: YGNodeStyleSetAlignSelf(node, YGAlignEnd);
+			break;
+		}
+		YGNodeStyleSetFlexGrow(node, widget->getFlexGrow().Value);
+		YGNodeStyleSetFlexShrink(node, widget->getFlexShrink().Value);
 
-		for (size_t i = 0; i < element->getWidgets().size(); ++i)
+		auto templateColumns = widget->getGridTemplateColumns().Tracks;
+		if (templateColumns.size())
 		{
-			auto child = foreach_func(element->getWidgets()[i].get(), client);
+			YGNodeStyleSetGridTemplateColumnsCount(node, templateColumns.size());
+			for (size_t i = 0; i < templateColumns.size(); ++i)
+			{
+				auto const& track = templateColumns[i];
+				if (track.Type == UI_CSS_GRID_TRACK_MINMAX)
+					YGNodeStyleSetGridTemplateColumnMinMax(node, i, (YGGridTrackType)track.MinType, track.MinValue, (YGGridTrackType)track.MaxType, track.MaxValue);
+				else
+					YGNodeStyleSetGridTemplateColumn(node, i, (YGGridTrackType)track.Type, track.Value);
+			}
+		}
+		auto templateRows = widget->getGridTemplateRows().Tracks;
+		if (templateRows.size())
+		{
+			YGNodeStyleSetGridTemplateRowsCount(node, templateRows.size());
+			for (size_t i = 0; i < templateRows.size(); ++i)
+			{
+				auto const& track = templateRows[i];
+				if (track.Type == UI_CSS_GRID_TRACK_MINMAX)
+					YGNodeStyleSetGridTemplateRowMinMax(node, i, (YGGridTrackType)track.MinType, track.MinValue, (YGGridTrackType)track.MaxType, track.MaxValue);
+				else
+					YGNodeStyleSetGridTemplateRow(node, i, (YGGridTrackType)track.Type, track.Value);
+			}
+		}
+		auto autoColumns = widget->getGridAutoColumns().Tracks;
+		if (autoColumns.size())
+		{
+			YGNodeStyleSetGridAutoColumnsCount(node, autoColumns.size());
+			for (size_t i = 0; i < autoColumns.size(); ++i)
+			{
+				auto const& track = autoColumns[i];
+				if (track.Type == UI_CSS_GRID_TRACK_MINMAX)
+					YGNodeStyleSetGridAutoColumnMinMax(node, i, (YGGridTrackType)track.MinType, track.MinValue, (YGGridTrackType)track.MaxType, track.MaxValue);
+				else
+					YGNodeStyleSetGridAutoColumn(node, i, (YGGridTrackType)track.Type, track.Value);
+			}
+		}
+		auto autoRows = widget->getGridAutoRows().Tracks;
+		if (autoRows.size())
+		{
+			YGNodeStyleSetGridAutoRowsCount(node, autoRows.size());
+			for (size_t i = 0; i < autoRows.size(); ++i)
+			{
+				auto const& track = autoRows[i];
+				if (track.Type == UI_CSS_GRID_TRACK_MINMAX)
+					YGNodeStyleSetGridAutoRowMinMax(node, i, (YGGridTrackType)track.MinType, track.MinValue, (YGGridTrackType)track.MaxType, track.MaxValue);
+				else
+					YGNodeStyleSetGridAutoRow(node, i, (YGGridTrackType)track.Type, track.Value);
+			}
+		}
+
+		switch (widget->getGridColumnStart().Type)
+		{
+		default: YGNodeStyleSetGridColumnStartAuto(node);
+			break;
+		case UI_CSS_GRID_LINE_INTEGER: YGNodeStyleSetGridColumnStart(node, widget->getGridColumnStart().Value);
+			break;
+		case UI_CSS_GRID_LINE_SPAN: YGNodeStyleSetGridColumnStartSpan(node, widget->getGridColumnStart().Value);
+			break;
+		}
+		switch (widget->getGridColumnEnd().Type)
+		{
+		default: YGNodeStyleSetGridColumnEndAuto(node);
+			break;
+		case UI_CSS_GRID_LINE_INTEGER: YGNodeStyleSetGridColumnEnd(node, widget->getGridColumnEnd().Value);
+			break;
+		case UI_CSS_GRID_LINE_SPAN: YGNodeStyleSetGridColumnEndSpan(node, widget->getGridColumnEnd().Value);
+			break;
+		}
+		switch (widget->getGridRowStart().Type)
+		{
+		default: YGNodeStyleSetGridRowStartAuto(node);
+			break;
+		case UI_CSS_GRID_LINE_INTEGER: YGNodeStyleSetGridRowStart(node, widget->getGridRowStart().Value);
+			break;
+		case UI_CSS_GRID_LINE_SPAN: YGNodeStyleSetGridRowStartSpan(node, widget->getGridRowStart().Value);
+			break;
+		}
+		switch (widget->getGridRowEnd().Type)
+		{
+		default: YGNodeStyleSetGridRowEndAuto(node);
+			break;
+		case UI_CSS_GRID_LINE_INTEGER: YGNodeStyleSetGridRowEnd(node, widget->getGridRowEnd().Value);
+			break;
+		case UI_CSS_GRID_LINE_SPAN: YGNodeStyleSetGridRowEndSpan(node, widget->getGridRowEnd().Value);
+			break;
+		}
+		switch (widget->getGridColumnGap().Type)
+		{
+		default: YGNodeStyleSetGap(node, YGGutterColumn, widget->getGridColumnGap().Value);
+			break;
+		case UI_CSS_GRID_GAP_PERCENTAGE: YGNodeStyleSetGapPercent(node, YGGutterColumn, widget->getGridColumnGap().Value);
+			break;
+		}
+		switch (widget->getGridRowGap().Type)
+		{
+		default: YGNodeStyleSetGap(node, YGGutterRow, widget->getGridRowGap().Value);
+			break;
+		case UI_CSS_GRID_GAP_PERCENTAGE: YGNodeStyleSetGapPercent(node, YGGutterRow, widget->getGridRowGap().Value);
+			break;
+		}
+
+		for (size_t i = 0; i < widget->getWidgets().size(); ++i)
+		{
+			auto child = foreach_func(widget->getWidgets()[i].get(), client);
 			YGNodeInsertChild(node, child, YGNodeGetChildCount(node));
 		}
 		return node;
 	};
 
 	UILambda<void(YGNodeRef, UIWidgetRaw, UIRect)> layout_func;
-	layout_func = [&](YGNodeRef node, UIWidgetRaw element, UIRect client)
+	layout_func = [&](YGNodeRef node, UIWidgetRaw widget, UIRect client)
 	{
-		element->setLocalBounds({YGNodeLayoutGetLeft(node), YGNodeLayoutGetTop(node), YGNodeLayoutGetWidth(node), YGNodeLayoutGetHeight(node)});
-		element->setBounds({client.X + element->getLocalBounds().X, client.Y + element->getLocalBounds().Y, element->getLocalBounds().W, element->getLocalBounds().H});
-		element->setViewport({UINAN, UINAN, UINAN, UINAN});
+		widget->setLocalBounds({YGNodeLayoutGetLeft(node), YGNodeLayoutGetTop(node), YGNodeLayoutGetWidth(node), YGNodeLayoutGetHeight(node)});
+		widget->setBounds({client.X + widget->getLocalBounds().X, client.Y + widget->getLocalBounds().Y, widget->getLocalBounds().W, widget->getLocalBounds().H});
+		widget->setViewport({UINAN, UINAN, UINAN, UINAN});
 
-		for (size_t i = 0; i < YGNodeGetChildCount(node) && i < element->getWidgets().size(); ++i)
+		for (size_t i = 0; i < YGNodeGetChildCount(node) && i < widget->getWidgets().size(); ++i)
 		{
-			layout_func(YGNodeGetChild(node, i), element->getWidgets()[i].get(), element->getBounds());
+			layout_func(YGNodeGetChild(node, i), widget->getWidgets()[i].get(), widget->getBounds());
 		}
 	};
 
 	UILambda<void(UIWidgetRaw, UIRect, UIRect)> relayout_func;
-	relayout_func = [&](UIWidgetRaw element, UIRect client, UIRect viewport)
+	relayout_func = [&](UIWidgetRaw widget, UIRect client, UIRect viewport)
 	{
-		if (std::isnan(element->getViewport().X) ||
-			std::isnan(element->getViewport().Y) ||
-			std::isnan(element->getViewport().W) ||
-			std::isnan(element->getViewport().H))
-			element->setViewport(UIOverlap(viewport, element->getBounds()));
+		if (std::isnan(widget->getViewport().X) ||
+			std::isnan(widget->getViewport().Y) ||
+			std::isnan(widget->getViewport().W) ||
+			std::isnan(widget->getViewport().H))
+			widget->setViewport(UIOverlap(viewport, widget->getBounds()));
 
-		element->layout(element->getBounds());
-		element->setBounds({client.X + element->getLocalBounds().X, client.Y + element->getLocalBounds().Y, element->getLocalBounds().W, element->getLocalBounds().H});
-		element->setViewport(UIOverlap(element->getViewport(), element->getBounds()));
-		for (size_t i = 0; i < element->getWidgets().size(); ++i)
+		widget->layout(widget->getBounds());
+		widget->setBounds({client.X + widget->getLocalBounds().X, client.Y + widget->getLocalBounds().Y, widget->getLocalBounds().W, widget->getLocalBounds().H});
+		widget->setViewport(UIOverlap(widget->getViewport(), widget->getBounds()));
+		for (size_t i = 0; i < widget->getWidgets().size(); ++i)
 		{
-			auto bounds = element->getBounds();
-			auto childBounds = element->getWidgets()[i]->getLocalBounds();
-			element->getWidgets()[i]->setBounds({bounds.X + childBounds.X, bounds.Y + childBounds.Y, childBounds.W, childBounds.H});
+			auto bounds = widget->getBounds();
+			auto childBounds = widget->getWidgets()[i]->getLocalBounds();
+			widget->getWidgets()[i]->setBounds({bounds.X + childBounds.X, bounds.Y + childBounds.Y, childBounds.W, childBounds.H});
 		}
-		for (size_t i = 0; i < element->getWidgets().size(); ++i)
+		for (size_t i = 0; i < widget->getWidgets().size(); ++i)
 		{
-			relayout_func(element->getWidgets()[i].get(), element->getBounds(), element->getViewport());
+			relayout_func(widget->getWidgets()[i].get(), widget->getBounds(), widget->getViewport());
 		}
 	};
 
-	for (size_t i = 0; i < PRIVATE()->TopLevelList.size(); ++i)
+	for (auto& widget : PRIVATE()->TopLevelList)
 	{
-		arrange_func(PRIVATE()->TopLevelList[i].Widget.get(), client);
+		style_func(widget.Widget.get(), false);
 
-		auto root = foreach_func(PRIVATE()->TopLevelList[i].Widget.get(), client);
+		arrange_func(widget.Widget.get(), client);
+
+		auto root = foreach_func(widget.Widget.get(), client);
 		YGNodeCalculateLayout(root, client.W, client.H, YGDirectionLTR);
-		layout_func(root, PRIVATE()->TopLevelList[i].Widget.get(), client);
+		layout_func(root, widget.Widget.get(), client);
 		YGNodeFreeRecursive(root);
 
-		relayout_func(PRIVATE()->TopLevelList[i].Widget.get(), client, client);
+		relayout_func(widget.Widget.get(), client, client);
 	}
 	return true;
-}
-
-void UICanvas::paintWidget()
-{
-	PRIVATE()->NeedPaint = true;
 }
 
 bool UICanvas::paintWidget(UIRect client)
 {
-	if (PRIVATE()->NeedPaint == false) return false;
-	PRIVATE()->NeedPaint = false;
+	auto render = PRIVATE()->Render.get();
+	auto painter = PRIVATE()->Painter.get();
+	auto screenRT = &PRIVATE()->Target;
+	if (render == nullptr || painter == nullptr) return false;
+	if (screenRT == nullptr || !screenRT->Texture) return false;
 
-	UILambda<void(UIWidgetRaw, UIRect, UIPainterRaw)> foreach_func;
-	foreach_func = [&](UIWidgetRaw element, UIRect client, UIPainterRaw painter)
+	UILambda<void(UIWidgetRaw, UIRect, UIMat4)> foreach_func;
+	foreach_func = [&](UIWidgetRaw widget, UIRect client, UIMat4 matrix)
 	{
-		if (element->getVisible() == false || painter == nullptr) return;
-		element->paint(client, painter);
-		auto childList = element->getWidgets();
-		for (size_t i = 0; i < childList.size(); ++i) foreach_func(childList[i].get(), childList[i]->getBounds(), painter);
-		element->repaint(client, painter);
+		if (widget->getVisible() == false) return;
+		auto subWidgets = widget->getWidgets();
+		auto& cssFilter = widget->getStyle<UIPropFilter>("filter");
+
+		// Paint Widget
+
+		auto widgetRT = render->newImage(screenRT->Width, screenRT->Height);
+		widget->setTarget(widgetRT);
+		painter->setTarget(widget->getTarget());
+		widget->paint(client, painter);
+		painter->setTarget(nullptr);
+
+		for (size_t i = 0; i < subWidgets.size(); ++i)
+		{
+			auto subWidget = subWidgets[i].get();
+			auto transform = glm::translate(matrix, glm::vec3(subWidget->getTranslate().X, subWidget->getTranslate().Y, 0.0f));
+			transform = glm::rotate(transform, glm::radians(subWidget->getRotate()), {0.0f, 0.0f, 1.0f});
+			transform = glm::scale(transform, glm::vec3(subWidget->getScale()));
+
+			foreach_func(subWidget, subWidget->getBounds(), transform);
+		}
+
+		// Merge Widget
+
+		for (size_t i = 0; i < subWidgets.size(); ++i)
+		{
+			auto subWidget = subWidgets[i].get();
+			auto transform = glm::translate(matrix, glm::vec3(subWidget->getTranslate().X, subWidget->getTranslate().Y, 0.0f));
+			transform = glm::rotate(transform, glm::radians(subWidget->getRotate()), { 0.0f, 0.0f, 1.0f });
+			transform = glm::scale(transform, glm::vec3(subWidget->getScale()));
+
+			render->render(client, transform, subWidget->getTarget(), widget->getTarget(), subWidget->getStyleComputed());
+
+			render->delImage(*subWidget->getTarget());
+			subWidget->setTarget({});
+		}
+
+		// Filter Widget
+
+		if (auto filter = this->getRender(cssFilter.Func))
+		{
+			auto filterRT = render->newImage(screenRT->Width, screenRT->Height);
+			filter->render(client, matrix, widget->getTarget(), &filterRT, widget->getStyleComputed());
+			render->delImage(*widget->getTarget());
+			widget->setTarget(filterRT);
+		}
 	};
 
-	for (size_t i = 0; i < PRIVATE()->TopLevelList.size(); ++i)
+	for (auto& widget : PRIVATE()->TopLevelList)
 	{
-		foreach_func(PRIVATE()->TopLevelList[i].Widget.get(), PRIVATE()->TopLevelList[i].Widget->getBounds(), getPainter());
-	}
-	return true;
-}
+		auto matrix = glm::translate(glm::identity<glm::mat4>(), glm::vec3(widget.Widget->getTranslate().X, widget.Widget->getTranslate().Y, 0.0f));
+		matrix = glm::rotate(matrix, glm::radians(widget.Widget->getRotate()), {0.0f, 0.0f, 1.0f});
+		matrix = glm::scale( matrix, glm::vec3(widget.Widget->getScale()));
+		foreach_func(widget.Widget.get(), widget.Widget->getBounds(), matrix);
 
-void UICanvas::renderWidget(UIRect client)
-{
-	if (getPainter() && getRender())
-	{
-		UIPointUV3 pointList[2];
-		pointList[0].P0 = {0, 0};
-		pointList[0].P1 = {0 + 1, 0};
-		pointList[0].P2 = {0 + 1, 0 + 1};
-		pointList[1].P0 = {0, 0};
-		pointList[1].P1 = {0 + 1, 0 + 1};
-		pointList[1].P2 = {0, 0 + 1};
-		UIPrimitive primitive{getPainter(), pointList};
-		getRender()->render(client, UIListView<UIPrimitive>(&primitive, 1));
+		auto widgetRT = widget.Widget->getTarget();
+
+		// Combine Widget
+		render->render(client, matrix, widgetRT, screenRT, widget.Widget->getStyleComputed());
+
+		render->delImage(*widgetRT);
+		widget.Widget->setTarget({});
 	}
+
+	return true;
 }
 
 void UICanvas::animateWidget(float time)
@@ -632,7 +988,7 @@ void UICanvas::animateWidget(float time)
 
 void UICanvas::updateWidget(float time, UIRect client)
 {
-	animateWidget(time);
 	layoutWidget(client);
+	animateWidget(time);
 	paintWidget(client);
 }

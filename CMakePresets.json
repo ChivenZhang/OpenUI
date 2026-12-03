@@ -7,9 +7,11 @@
       "binaryDir": "${sourceDir}/Output/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT_CUSTOM}/scripts/buildsystems/vcpkg.cmake",
-        "OPENUI_ENABLE_SAMPLE": "ON",
-        "OPENUI_ENABLE_OPENGL": "ON"
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "BUILD_SHARED_LIBS": "ON",
+        "OPENUI_ENABLE_EXAMPLE": "ON",
+        "OPENUI_ENABLE_OPENRT": "ON",
+        "OVG_ENABLE_SAMPLE": "ON"
       }
     },
     {
@@ -18,31 +20,10 @@
       "binaryDir": "${sourceDir}/Output/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT_CUSTOM}/scripts/buildsystems/vcpkg.cmake",
-        "OPENUI_ENABLE_SAMPLE": "ON",
-        "OPENUI_ENABLE_OPENGL": "ON"
-      }
-    },
-    {
-      "name": "x64-osx-Debug",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/Output/${presetName}",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT_CUSTOM}/scripts/buildsystems/vcpkg.cmake",
-        "OPENUI_ENABLE_SAMPLE": "ON",
-        "OPENUI_ENABLE_METAL": "ON"
-      }
-    },
-    {
-      "name": "x64-osx-Release",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/Output/${presetName}",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT_CUSTOM}/scripts/buildsystems/vcpkg.cmake",
-        "OPENUI_ENABLE_SAMPLE": "ON",
-        "OPENUI_ENABLE_METAL": "ON"
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "BUILD_SHARED_LIBS": "ON",
+        "OPENUI_ENABLE_EXAMPLE": "ON",
+        "OPENUI_ENABLE_OPENRT": "ON"
       }
     }
   ]

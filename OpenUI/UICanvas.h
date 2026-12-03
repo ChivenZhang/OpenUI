@@ -14,6 +14,9 @@
 #include "UIRender.h"
 #include "UIBuilder.h"
 
+class UIDevice;
+using UIDeviceRaw = UIRaw<UIDevice>;
+
 class UIConfig
 {
 public:
@@ -22,45 +25,47 @@ public:
 };
 
 /// @brief 
-class UICanvasPrivate
-{
-public:
-	virtual ~UICanvasPrivate() = default;
-};
-using UIContextPrivateRaw = UIRaw<UICanvasPrivate>;
-
-/// @brief 
 class OPENUI_API UICanvas
 {
 public:
 	explicit UICanvas(UIConfig config = {});
 	~UICanvas();
 	UIConfig const& getConfig() const;
+	UIBuilderRaw getBuilder() const;
+
+	UIDeviceRaw getDevice() const;
+	void setDevice(UIDeviceRaw value);
+
+	UIImageRaw getTarget() const;
+	void setTarget(UIImage value);
+
 	UIPainterRaw getPainter() const;
 	void setPainter(UIPainterRef value);
-	UIRenderRaw getRender() const;
+
+	UIRenderRaw getRender(UIString name) const;
 	void setRender(UIRenderRef value);
-	UIBuilderRaw getBuilder() const;
+
 	UIWidgetRaw getFocus() const;
 	void setFocus(UIWidgetRaw value);
+
 	void setAnimate(UIWidgetRaw value, bool animate);
 	void sendEvent(UIReactorRaw sender, UIEventRaw event);
 	void postEvent(UIReactorRef sender, UIEventRef event);
+
 	bool addWidget(UIWidgetRef value, int32_t zorder = 0);
 	bool removeWidget(UIWidgetRef value);
 	void removeWidget();
 	bool existWidget(UIWidgetRef value) const;
 	UIListView<const UIWidgetRef> getWidget() const;
+
 	void layoutWidget();
 	bool layoutWidget(UIRect client);
-	void paintWidget();
 	bool paintWidget(UIRect client);
-	void renderWidget(UIRect client);
 	void animateWidget(float time);
 	void updateWidget(float time, UIRect client);
 
 private:
-	UIContextPrivateRaw m_Private;
+	UIPrivateRaw m_Private;
 };
 using UICanvasRef = UIRef<UICanvas>;
 using UICanvasRaw = UIRaw<UICanvas>;
