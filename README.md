@@ -41,11 +41,12 @@ button->setText("button");
 ## How to install
 * Add "VCPKG_ROOT_CUSTOM" to environment.
 * Run [VCPKG](https://learn.microsoft.com/zh-cn/vcpkg/get_started/overview) in manifest mode.
-* Use [CMAKE](https://cmake.org/getting-started/) to build project.
-* See "Sample/main.cpp" for more details.
+* Use [CMAKE](https://cmake.org/getting-started/) / Visual Studio / Clion to build project.
+* Run UI-OpenRT.exe
+* See "Example/OpenRT/Main.cpp" for more details.
 
 # Presentation
 
 <div align="center">
-  <img src="Sample.png" style="width:100%;" alt="描述文字" />
+  <img src="Example.png" style="width:100%;" alt="描述文字" />
 </div>
